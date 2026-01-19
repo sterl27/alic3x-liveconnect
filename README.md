@@ -27,23 +27,26 @@ Alic3X LiveConnect is a real-time AI assistant backend built with Node.js, Expre
 
 ## Installation
 
-1.  **Clone the repository:**
+1. **Clone the repository:**
+
     ```bash
     git clone <repository_url>
     cd alic3x-liveconnect
     ```
 
-2.  **Install dependencies:**
+2. **Install dependencies:**
+
     ```bash
     npm install
     ```
 
-3.  **Environment Configuration:**
+3. **Environment Configuration:**
     Copy the example environment file and update it with your credentials:
+
     ```bash
     cp .env.example .env
     ```
-    
+
     Edit `.env` and fill in the following:
     - `OPENAI_API_KEY`
     - `ELEVENLABS_API_KEY` & `ELEVENLABS_VOICE_ID`
