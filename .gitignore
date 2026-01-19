@@ -3,6 +3,7 @@ dist
 .next
 .env
 .env.local
+env.local.txt
 .DS_Store
 coverage
 *.log
