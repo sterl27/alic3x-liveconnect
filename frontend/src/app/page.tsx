@@ -111,14 +111,75 @@ export default function Home() {
     };
   };
 
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+    };
+  }, []);
+
   const toggleRecording = () => {
-    // Placeholder for Speech-to-Text implementation
-    setIsRecording(!isRecording);
-    // In a real app, you'd use the Web Speech API or a media recorder here
-    // and stream to the backend or transcribe locally.
-    if (!isRecording) {
-      alert("Microphone integration coming soon! Type a message for now.");
+    if (isRecording) {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+      setIsRecording(false);
+      return;
     }
+
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Your browser does not support speech recognition. Please try Chrome or Edge.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-US';
+
+    recognition.onstart = () => {
+      setIsRecording(true);
+    };
+
+    recognition.onresult = (event: any) => {
+      let finalTranscript = '';
+      
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        if (event.results[i].isFinal) {
+          finalTranscript += event.results[i][0].transcript;
+        }
+      }
+
+      if (finalTranscript) {
+        setInput(prev => {
+          const newText = prev + (prev && !prev.endsWith(' ') ? ' ' : '') + finalTranscript;
+          return newText;
+        });
+      }
+    };
+
+    recognition.onerror = (event: any) => {
+      console.error("Speech recognition error", event.error);
+      setIsRecording(false);
+    };
+
+    recognition.onend = () => {
+      // If stopped naturally (silence) or manually, ensure state is updated
+      // We rely on the user to manually stop for now to ensure they are done speaking,
+      // but if the browser stops it (timeout), we update UI.
+      // Note: We don't automatically restart to avoid infinite loops if permission denied.
+      if (isRecording) { 
+        // Checks if it wasn't a manual stop (logic can be complex, simplifying for now)
+         setIsRecording(false);
+      }
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   return (

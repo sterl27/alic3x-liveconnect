@@ -1,108 +1,123 @@
 # Alic3X LiveConnect
 
-Alic3X LiveConnect is a real-time AI assistant backend built with Node.js, Express, and Socket.IO. It integrates powerful AI services to provide interactive voice and text capabilities.
+Alic3X LiveConnect is a comprehensive, real-time AI assistant platform. It features a dual-architecture system with a Node.js/Express backend for orchestration and a Next.js frontend for a modern, interactive user interface.
 
-## Features
+## ✨ Features
 
-- **Real-time Communication**: Low-latency bi-directional communication using Socket.IO.
-- **AI Intelligence**: Powered by OpenAI (GPT-3.5/GPT-4) for natural language processing.
-- **Voice Response**: High-quality, low-latency Text-to-Speech generation using ElevenLabs (Flash v2.5 model).
-- **Persistence**: Database integration with Supabase for storing conversation history and state.
-- **TypeScript**: Written in TypeScript for type safety and maintainability.
+- **Real-time Voice & Text**: Seamless bi-directional communication using Socket.IO.
+- **AI Intelligence**: Powered by **OpenAI** (GPT-4o-mini/GPT-4) for context-aware natural conversations.
+- **Voice Capabilities**: 
+  - **Text-to-Speech (TTS)**: Ultra-low latency voice generation via **ElevenLabs** (Flash v2.5 model).
+  - **Speech-to-Text (STT)**: Real-time microphone transcription using the Web Speech API.
+- **Memory & Persistence**: Full conversation history saved to **Supabase** (PostgreSQL) for continuity.
+- **Modern UI**: Built with **Next.js 14**, **Tailwind CSS**, and **Lucide React** for a premium dark-mode aesthetic.
+- **Type Safety**: Full interaction typed with TypeScript across backend and frontend.
 
-## Integrations
+## 🏗 System Architecture
 
-- **OpenAI**: Chat completions.
-- **ElevenLabs**: Text-to-Speech generation.
-- **Supabase**: Database and authentication (optional).
+The project is structured as a monorepo:
 
-## Prerequisites
+- **`backend/`**: Node.js + Express + Socket.IO server. Handles AI processing, TTS generation, and database operations.
+  - Entry point: `src/aliceAssistant.ts`
+  - Port: `1979`
+- **`frontend/`**: Next.js App Router application.
+  - Page: `src/app/page.tsx`
+  - Port: `3001`
 
-- Node.js (v18 or higher)
+## 🚀 Getting Started
+
+### Prerequisites
+
+- Node.js (v18+)
 - npm
-- API Keys for:
-  - OpenAI
-  - ElevenLabs
-  - Supabase (URL & Key)
+- Supabase Account
+- API Keys: OpenAI, ElevenLabs
 
-## Installation
+### Installation
 
 1. **Clone the repository:**
 
-    ```bash
-    git clone <repository_url>
-    cd alic3x-liveconnect
-    ```
+   ```bash
+   git clone <repository_url>
+   cd alic3x-liveconnect
+   ```
 
 2. **Install dependencies:**
 
-    ```bash
-    npm install
-    ```
-
-3. **Environment Configuration:**
-    Copy the example environment file and update it with your credentials:
-
-    ```bash
-    cp .env.example .env
-    ```
-
-    Edit `.env` and fill in the following:
-    - `OPENAI_API_KEY`
-    - `ELEVENLABS_API_KEY` & `ELEVENLABS_VOICE_ID`
-    - `SUPABASE_URL` & `SUPABASE_KEY`
-    - `CORS_ORIGIN` (Optional: comma-separated list of allowed origins)
-
-4. **Frontend Configuration:**
-
-   Navigate to the `frontend` directory and create a `.env.local` file:
-
    ```bash
-   cd frontend
-   cp .env.example .env.local
+   npm install
+   # This installs dependencies for both root, backend, and frontend
    ```
 
-   Edit `frontend/.env.local` and set:
+3. **Environment Setup:**
 
-   - `NEXT_PUBLIC_SOCKET_URL=http://localhost:1979`
+   Create a `.env` file in the root directory:
 
-## Running the Application
+   ```bash
+   cp .env.example .env
+   ```
 
-### Backend Development
+   **Required Variables:**
+   ```ini
+   # OpenAI
+   OPENAI_API_KEY=sk-...
+   OPENAI_MODEL=gpt-4o-mini
 
-To run the backend server in development mode (with hot-reloading):
+   # ElevenLabs (Voice)
+   ELEVENLABS_API_KEY=...
+   ELEVENLABS_VOICE_ID=21m00Tcm4TlvDq8ikWAM
+
+   # Supabase (Database)
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_KEY=your-public-anon-key
+   ```
+
+### 🗄 Database Setup (Supabase)
+
+To enable chat history, you need to create the `messages` table in your Supabase project.
+
+1. Go to your Supabase Dashboard > **SQL Editor**.
+2. Run the following SQL command (also located in `backend/schema.sql`):
+
+   ```sql
+   create table if not exists messages (
+     id bigint primary key generated always as identity,
+     role text not null check (role in ('user', 'assistant')),
+     content text not null,
+     created_at timestamptz default now()
+   );
+   ```
+
+### 🏃‍♂️ Running the Application
+
+We use `concurrently` to run both the backend and frontend with a single command:
 
 ```bash
-npm run dev:backend
-```
-
-The server will start on port 1979 (default).
-
-### Frontend Development
-
-To run the frontend Next.js application:
-
-```bash
-cd frontend
 npm run dev
 ```
 
-The application will be available at `http://localhost:3000`.
+- **Frontend**: http://localhost:3001
+- **Backend API**: http://localhost:1979
+- **Health Check**: http://localhost:1979/health
 
-### Production
+## 🛠 Manual Commands
 
-To build and run for production:
+If you prefer running services separately:
 
-```bash
-npm run build
-npm start
-```
+- **Backend only**:
+  ```bash
+  npm run dev:backend
+  ```
 
-## Project Structure
+- **Frontend only**:
+  ```bash
+  npm run dev:frontend
+  ```
 
-- `backend/src/aliceAssistant.ts`: Main entry point for the backend server.
-- `.env`: Environment configuration file.
-- `package.json`: Project dependencies and scripts.
+## 🔐 Troubleshooting
+
+- **Database Connection**: Run `node check_db.js` to verify your Supabase connection and table status.
+- **Microphone Issues**: Ensure you are using a browser that supports the Web Speech API (Chrome, Edge, Safari) and have granted microphone permissions.
 
 ## License
 

@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+python-multipart
+python-osc
+supabase
+librosa
+numpy
+soundfile

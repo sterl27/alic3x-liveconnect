@@ -1,139 +1,269 @@
 import express from 'express';
 import { createServer } from 'http';
-import { Server } from 'socket.io';
+import { Server, Socket } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import OpenAI from 'openai';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Load environment variables
 dotenv.config();
 
+// Configuration
+const CONFIG = {
+  port: Number(process.env.PORT) || 1979,
+  corsOrigins: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:3001', 'http://localhost:3000'],
+  openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  elevenLabsVoiceId: process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM',
+  elevenLabsModelId: process.env.ELEVENLABS_MODEL_ID || 'eleven_flash_v2_5',
+  maxMessageLength: 4000,
+  maxHistoryLength: 50,
+  rateLimitWindow: 60000,
+  rateLimitMax: 30,
+};
+
+const SYSTEM_PROMPT = `You are Alice, an intelligent and helpful AI assistant. You are:
+- Friendly, concise, and professional
+- Knowledgeable across many topics
+- Direct in your responses without unnecessary filler
+- Helpful in providing actionable information
+Keep responses focused and clear.`;
+
+// Types
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+interface RateLimitEntry {
+  count: number;
+  resetTime: number;
+}
+
+// State
+const conversationHistory = new Map<string, ChatMessage[]>();
+const rateLimitMap = new Map<string, RateLimitEntry>();
+
+// Express & Socket.io setup
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:3001', 'http://localhost:3000'],
+    origin: CONFIG.corsOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
   },
 });
 
-const PORT = process.env.PORT || 1979;
-
-// Middleware
 app.use(cors());
 app.use(express.json());
 
-// OpenAI Setup
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+// Services
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// Supabase Setup
-const supabase = createClient(
-  process.env.SUPABASE_URL || '',
-  process.env.SUPABASE_KEY || ''
-);
+const supabase: SupabaseClient | null =
+  process.env.SUPABASE_URL && process.env.SUPABASE_KEY
+    ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY)
+    : null;
 
-// ElevenLabs Configuration
-const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
-const ELEVENLABS_VOICE_ID = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM'; // Default voice (Rachel)
-const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'; // Low latency model for agents
+// Rate limiting
+function checkRateLimit(socketId: string): boolean {
+  const now = Date.now();
+  const entry = rateLimitMap.get(socketId);
 
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'Alice3X Assistant' });
-});
+  if (!entry || now > entry.resetTime) {
+    rateLimitMap.set(socketId, { count: 1, resetTime: now + CONFIG.rateLimitWindow });
+    return true;
+  }
 
-io.on('connection', (socket) => {
-  console.log('Client connected:', socket.id);
+  if (entry.count >= CONFIG.rateLimitMax) {
+    return false;
+  }
 
-  socket.on('disconnect', () => {
-    console.log('Client disconnected:', socket.id);
-  });
+  entry.count++;
+  return true;
+}
 
-  // Handle client message
-  socket.on('message', async (data: { text: string }) => {
-    try {
-      // Basic validation
-      if (!data.text || typeof data.text !== 'string' || data.text.trim().length === 0) {
-        socket.emit('error', { message: 'Invalid or empty message received.' });
-        return;
-      }
+// Conversation management
+function getHistory(socketId: string): ChatMessage[] {
+  if (!conversationHistory.has(socketId)) {
+    conversationHistory.set(socketId, [{ role: 'system', content: SYSTEM_PROMPT }]);
+  }
+  return conversationHistory.get(socketId)!;
+}
 
-      const userMessage = data.text.trim();
-      console.log('Received message:', userMessage);
+function addToHistory(socketId: string, message: ChatMessage): void {
+  const history = getHistory(socketId);
+  history.push(message);
 
-      // 1. Generate text response using OpenAI
-      const completion = await openai.chat.completions.create({
-        messages: [{ role: 'user', content: userMessage }],
-        model: 'gpt-3.5-turbo', // Or gpt-4
-      });
+  // Trim history if too long (keep system prompt + recent messages)
+  if (history.length > CONFIG.maxHistoryLength) {
+    const systemPrompt = history[0];
+    const recentMessages = history.slice(-CONFIG.maxHistoryLength + 1);
+    conversationHistory.set(socketId, [systemPrompt, ...recentMessages]);
+  }
+}
 
-      const responseText = completion.choices[0].message.content || "I'm not sure what to say.";
-      
-      // Emit text response
-      socket.emit('response', { text: responseText });
+function clearHistory(socketId: string): void {
+  conversationHistory.delete(socketId);
+  rateLimitMap.delete(socketId);
+}
 
-      // Save conversation to Supabase
-      if (process.env.SUPABASE_URL && process.env.SUPABASE_KEY) {
-        try {
-          const { error } = await supabase.from('messages').insert([
-            { role: 'user', content: userMessage, created_at: new Date().toISOString() },
-            { role: 'assistant', content: responseText, created_at: new Date().toISOString() }
-          ]);
-          if (error) console.error('Supabase insert error:', error.message);
-        } catch (dbError) {
-          console.error('Database connection error:', dbError);
-        }
-      }
-
-      // 2. Generate Audio response using ElevenLabs
-      if (ELEVENLABS_API_KEY) {
-        try {
-          const audioBuffer = await generateSpeech(responseText);
-          socket.emit('audio', { audio: audioBuffer.toString('base64') });
-        } catch (audioError) {
-          console.error('ElevenLabs generation error:', audioError);
-          socket.emit('error', { message: 'Failed to generate audio' });
-        }
-      }
-
-    } catch (error) {
-      console.error('Error processing message:', error);
-      socket.emit('error', { message: 'Internal server error' });
-    }
-  });
-});
-
+// TTS Generation
 async function generateSpeech(text: string): Promise<Buffer> {
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}`;
-  
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'xi-api-key': ELEVENLABS_API_KEY!,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      text,
-      model_id: ELEVENLABS_MODEL_ID,
-      voice_settings: {
-        stability: 0.5,
-        similarity_boost: 0.5,
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) throw new Error('ElevenLabs API key not configured');
+
+  const response = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${CONFIG.elevenLabsVoiceId}`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': apiKey,
+        'Content-Type': 'application/json',
       },
-    }),
-  });
+      body: JSON.stringify({
+        text,
+        model_id: CONFIG.elevenLabsModelId,
+        voice_settings: { stability: 0.5, similarity_boost: 0.5 },
+      }),
+    }
+  );
 
   if (!response.ok) {
     const errorBody = await response.text();
-    throw new Error(`ElevenLabs API Error: ${response.status} ${errorBody}`);
+    throw new Error(`ElevenLabs API Error: ${response.status} - ${errorBody}`);
   }
 
-  const arrayBuffer = await response.arrayBuffer();
-  return Buffer.from(arrayBuffer);
+  return Buffer.from(await response.arrayBuffer());
 }
 
-httpServer.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+// Database persistence
+async function saveToDatabase(userMessage: string, assistantResponse: string): Promise<void> {
+  if (!supabase) return;
+
+  try {
+    const timestamp = new Date().toISOString();
+    const { error } = await supabase.from('messages').insert([
+      { role: 'user', content: userMessage, created_at: timestamp },
+      { role: 'assistant', content: assistantResponse, created_at: timestamp },
+    ]);
+    if (error) console.error('Supabase insert error:', error.message);
+  } catch (err) {
+    console.error('Database error:', err);
+  }
+}
+
+// Message handler
+async function handleMessage(socket: Socket, text: string): Promise<void> {
+  const userMessage = text.trim();
+
+  // Validation
+  if (!userMessage || userMessage.length > CONFIG.maxMessageLength) {
+    socket.emit('error', { message: 'Invalid message length' });
+    return;
+  }
+
+  // Rate limiting
+  if (!checkRateLimit(socket.id)) {
+    socket.emit('error', { message: 'Rate limit exceeded. Please slow down.' });
+    return;
+  }
+
+  // Add user message to history
+  addToHistory(socket.id, { role: 'user', content: userMessage });
+
+  // Indicate typing
+  socket.emit('typing', { isTyping: true });
+
+  try {
+    // Generate AI response
+    const completion = await openai.chat.completions.create({
+      model: CONFIG.openaiModel,
+      messages: getHistory(socket.id),
+      max_tokens: 1000,
+    });
+
+    const responseText = completion.choices[0]?.message?.content || "I couldn't generate a response.";
+
+    // Add to history
+    addToHistory(socket.id, { role: 'assistant', content: responseText });
+
+    // Emit text response immediately
+    socket.emit('typing', { isTyping: false });
+    socket.emit('response', { text: responseText });
+
+    // Handle audio and database in parallel (non-blocking)
+    const promises: Promise<void>[] = [saveToDatabase(userMessage, responseText)];
+
+    if (process.env.ELEVENLABS_API_KEY) {
+      promises.push(
+        generateSpeech(responseText)
+          .then((audioBuffer) => {
+            socket.emit('audio', { audio: audioBuffer.toString('base64') });
+          })
+          .catch((err) => {
+            console.error('TTS error:', err.message);
+          })
+      );
+    }
+
+    await Promise.allSettled(promises);
+  } catch (error) {
+    socket.emit('typing', { isTyping: false });
+    console.error('Message processing error:', error);
+    socket.emit('error', { message: 'Failed to process message' });
+  }
+}
+
+// Routes
+app.get('/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'Alice3X Assistant',
+    connections: io.engine.clientsCount,
+  });
+});
+
+// Socket.io handlers
+io.on('connection', (socket) => {
+  console.log(`Client connected: ${socket.id}`);
+
+  socket.on('message', (data: { text: string }) => {
+    if (data?.text && typeof data.text === 'string') {
+      handleMessage(socket, data.text);
+    }
+  });
+
+  socket.on('clear', () => {
+    clearHistory(socket.id);
+    socket.emit('cleared', { message: 'Conversation cleared' });
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`Client disconnected: ${socket.id}`);
+    clearHistory(socket.id);
+  });
+});
+
+// Graceful shutdown
+function shutdown(): void {
+  console.log('Shutting down gracefully...');
+  io.close(() => {
+    httpServer.close(() => {
+      console.log('Server closed');
+      process.exit(0);
+    });
+  });
+  setTimeout(() => process.exit(1), 10000);
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+// Start server
+httpServer.listen(CONFIG.port, () => {
+  console.log(`Alice3X Assistant running on port ${CONFIG.port}`);
+  console.log(`OpenAI Model: ${CONFIG.openaiModel}`);
+  console.log(`TTS Enabled: ${!!process.env.ELEVENLABS_API_KEY}`);
+  console.log(`Database: ${supabase ? 'Connected' : 'Disabled'}`);
 });
